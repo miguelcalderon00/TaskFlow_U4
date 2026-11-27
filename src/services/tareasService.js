@@ -1,4 +1,6 @@
-﻿const API_URL = '/api/tareas';
+﻿
+const API_URL = `${import.meta.env.VITE_API_URL || ''}/api/tareas`;
+
 // Procesar respuestas y controlar errores HTTP
 async function procesarRespuesta(response) {
     const datos = await response.json().catch(() => null);

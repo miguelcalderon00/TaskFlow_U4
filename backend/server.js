@@ -1,14 +1,39 @@
-﻿const express = require('express');
+﻿
+require('dotenv').config();
+
+const express = require('express');
 const cors = require('cors');
+const helmet = require('helmet');
 const path = require('path');
+
+const conectarDB = require('./config/database');
+const tareasRoutes = require('./routes');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-const tareasRoutes = require('./routes');
+// Configuración de seguridad
+app.use(helmet());
 
-app.use(cors());
+// Configuración CORS
+const origenesPermitidos = [
+    'http://localhost:5173',
+    process.env.FRONTEND_URL
+].filter(Boolean);
+
+app.use(cors({
+    origin: origenesPermitidos
+}));
+
 app.use(express.json());
+
+// Comprobar el estado del servidor
+app.get('/api/health', (req, res) => {
+    res.status(200).json({
+        estado: 'OK',
+        mensaje: 'Servidor TaskFlow funcionando correctamente'
+    });
+});
 
 // Ruta principal de la API
 app.get('/api', (req, res) => {
@@ -26,7 +51,7 @@ const carpetaFrontend = path.join(__dirname, '..', 'dist');
 
 app.use(express.static(carpetaFrontend));
 
-// Permitir la navegación de Vue Router
+// Navegación de Vue Router
 app.use((req, res, next) => {
     if (req.method !== 'GET' || req.path.startsWith('/api/')) {
         return next();
@@ -35,6 +60,18 @@ app.use((req, res, next) => {
     res.sendFile(path.join(carpetaFrontend, 'index.html'));
 });
 
-app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Servidor ejecutandose en el puerto ${PORT}`);
-});
+// Iniciar servidor después de conectar MongoDB
+async function iniciarServidor() {
+    try {
+        await conectarDB();
+
+        app.listen(PORT, '0.0.0.0', () => {
+            console.log(`Servidor TaskFlow ejecutándose en el puerto ${PORT}`);
+        });
+    } catch (error) {
+        console.error('Error al iniciar el servidor:', error.message);
+        process.exit(1);
+    }
+}
+
+iniciarServidor();

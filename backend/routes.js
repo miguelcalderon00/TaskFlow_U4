@@ -1,95 +1,148 @@
-﻿const express = require('express');
-const fs = require('fs');
-const path = require('path');
-const { randomUUID } = require('crypto');
+﻿
+const express = require('express');
+const mongoose = require('mongoose');
+const Tarea = require('./models/Tarea');
 
 const router = express.Router();
-const archivo = path.join(__dirname, 'data', 'tareas.json');
 
-function leerTareas() {
-    return JSON.parse(fs.readFileSync(archivo, 'utf8').replace(/^\uFEFF/, ''));
-}
+const estadosValidos = ['pendiente', 'en progreso', 'completada'];
 
-function guardarTareas(tareas) {
-    fs.writeFileSync(archivo, JSON.stringify(tareas, null, 2));
+// Convertir documento MongoDB al formato esperado por Vue
+function formatearTarea(tarea) {
+    return {
+        id: tarea._id.toString(),
+        titulo: tarea.titulo,
+        descripcion: tarea.descripcion,
+        estado: tarea.estado,
+        fechaCreacion: tarea.fechaCreacion
+    };
 }
 
 // GET: consultar todas las tareas
-router.get('/', (req, res) => {
-    res.json(leerTareas());
+router.get('/', async (req, res) => {
+    try {
+        const tareas = await Tarea.find().sort({ fechaCreacion: -1 });
+        res.json(tareas.map(formatearTarea));
+    } catch (error) {
+        res.status(500).json({ error: 'Error al consultar las tareas' });
+    }
 });
 
 // POST: crear una tarea
-router.post('/', (req, res) => {
-    const { titulo, descripcion = '', estado = 'pendiente' } = req.body;
+router.post('/', async (req, res) => {
+    try {
+        const {
+            titulo,
+            descripcion = '',
+            estado = 'pendiente'
+        } = req.body;
 
-    if (typeof titulo !== 'string' || !titulo.trim()) {
-        return res.status(400).json({ error: 'El titulo es obligatorio' });
+        if (typeof titulo !== 'string' || !titulo.trim()) {
+            return res.status(400).json({
+                error: 'El titulo es obligatorio'
+            });
+        }
+
+        if (!estadosValidos.includes(estado)) {
+            return res.status(400).json({
+                error: 'Estado no valido'
+            });
+        }
+
+        const nuevaTarea = await Tarea.create({
+            titulo: titulo.trim(),
+            descripcion: String(descripcion).trim(),
+            estado
+        });
+
+        res.status(201).json(formatearTarea(nuevaTarea));
+    } catch (error) {
+        res.status(500).json({
+            error: 'Error al crear la tarea'
+        });
     }
-
-    if (!['pendiente', 'en progreso', 'completada'].includes(estado)) {
-        return res.status(400).json({ error: 'Estado no valido' });
-    }
-
-    const tareas = leerTareas();
-
-    const nuevaTarea = {
-        id: randomUUID(),
-        titulo: titulo.trim(),
-        descripcion: String(descripcion).trim(),
-        estado,
-        fechaCreacion: new Date().toISOString()
-    };
-
-    tareas.push(nuevaTarea);
-    guardarTareas(tareas);
-
-    res.status(201).json(nuevaTarea);
 });
 
 // PUT: actualizar una tarea
-router.put('/:id', (req, res) => {
-    const tareas = leerTareas();
-    const indice = tareas.findIndex(t => t.id === req.params.id);
+router.put('/:id', async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { titulo, descripcion, estado } = req.body;
 
-    if (indice === -1) {
-        return res.status(404).json({ error: 'Tarea no encontrada' });
+        if (!mongoose.isValidObjectId(id)) {
+            return res.status(404).json({
+                error: 'Tarea no encontrada'
+            });
+        }
+
+        if (titulo !== undefined &&
+            (typeof titulo !== 'string' || !titulo.trim())) {
+            return res.status(400).json({
+                error: 'Titulo no valido'
+            });
+        }
+
+        if (estado !== undefined && !estadosValidos.includes(estado)) {
+            return res.status(400).json({
+                error: 'Estado no valido'
+            });
+        }
+
+        const cambios = {};
+
+        if (titulo !== undefined) cambios.titulo = titulo.trim();
+        if (descripcion !== undefined) {
+            cambios.descripcion = String(descripcion).trim();
+        }
+        if (estado !== undefined) cambios.estado = estado;
+
+        const tareaActualizada = await Tarea.findByIdAndUpdate(
+            id,
+            cambios,
+            { new: true, runValidators: true }
+        );
+
+        if (!tareaActualizada) {
+            return res.status(404).json({
+                error: 'Tarea no encontrada'
+            });
+        }
+
+        res.json(formatearTarea(tareaActualizada));
+    } catch (error) {
+        res.status(500).json({
+            error: 'Error al actualizar la tarea'
+        });
     }
-
-    const { titulo, descripcion, estado } = req.body;
-
-    if (titulo !== undefined &&
-        (typeof titulo !== 'string' || !titulo.trim())) {
-        return res.status(400).json({ error: 'Titulo no valido' });
-    }
-
-    if (estado !== undefined &&
-        !['pendiente', 'en progreso', 'completada'].includes(estado)) {
-        return res.status(400).json({ error: 'Estado no valido' });
-    }
-
-    tareas[indice] = {
-        ...tareas[indice],
-        ...(titulo !== undefined && { titulo: titulo.trim() }),
-        ...(descripcion !== undefined && { descripcion: String(descripcion).trim() }),
-        ...(estado !== undefined && { estado })
-    };
-
-    guardarTareas(tareas);
-    res.json(tareas[indice]);
 });
 
 // DELETE: eliminar una tarea
-router.delete('/:id', (req, res) => {
-    const tareas = leerTareas();
-    const filtradas = tareas.filter(t => t.id !== req.params.id);
+router.delete('/:id', async (req, res) => {
+    try {
+        const { id } = req.params;
 
-    if (filtradas.length === tareas.length) {
-        return res.status(404).json({ error: 'Tarea no encontrada' });
+        if (!mongoose.isValidObjectId(id)) {
+            return res.status(404).json({
+                error: 'Tarea no encontrada'
+            });
+        }
+
+        const tareaEliminada = await Tarea.findByIdAndDelete(id);
+
+        if (!tareaEliminada) {
+            return res.status(404).json({
+                error: 'Tarea no encontrada'
+            });
+        }
+
+        res.json({
+            mensaje: 'Tarea eliminada correctamente'
+        });
+    } catch (error) {
+        res.status(500).json({
+            error: 'Error al eliminar la tarea'
+        });
     }
-
-    guardarTareas(filtradas);
-    res.json({ mensaje: 'Tarea eliminada correctamente' });
 });
 
 module.exports = router;
